@@ -196,10 +196,15 @@ func serveHTTP(ctx context.Context, logger *slog.Logger, mcpServer *mcp.Server, 
 		Logger:       logger,
 	})
 
+	// Some MCP clients send a narrow Accept header (e.g. only
+	// application/json). The SDK requires both media types on POST, so we
+	// normalise it here to stay compatible with those clients.
+	mcpHandler := acceptCompat(handler)
+
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", authMiddleware(o.token, o.corsOrigin, handler))
-	mux.Handle("/mcp/", authMiddleware(o.token, o.corsOrigin, handler))
-	mux.Handle("/", authMiddleware(o.token, o.corsOrigin, handler))
+	mux.Handle("/mcp", authMiddleware(o.token, o.corsOrigin, mcpHandler))
+	mux.Handle("/mcp/", authMiddleware(o.token, o.corsOrigin, mcpHandler))
+	mux.Handle("/", authMiddleware(o.token, o.corsOrigin, mcpHandler))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -251,6 +256,24 @@ func authMiddleware(token, corsOrigin string, next http.Handler) http.Handler {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="mcp-ssh"`)
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// acceptCompat ensures POST requests carry an Accept header that includes both
+// media types the SDK requires, while leaving the client's other headers
+// (notably the negotiated Content-Type) untouched. This keeps us compatible
+// with MCP clients that advertise only a subset — a common source of
+// "Accept must contain both 'application/json' and 'text/event-stream'".
+func acceptCompat(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			accept := r.Header.Get("Accept")
+			if !strings.Contains(accept, "application/json") ||
+				!strings.Contains(accept, "text/event-stream") {
+				r.Header.Set("Accept", "application/json, text/event-stream")
 			}
 		}
 		next.ServeHTTP(w, r)

@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "hosts": [
+    {
+      "name": "dev",
+      "address": "10.0.0.10:22",
+      "auth": {
+        "user": "deploy",
+        "private_key_path": "keys/id_ed25519",
+        "key_passphrase": "${SSH_KEY_PASSPHRASE}"
+      },
+      "sandbox_root": "/home/deploy/sandboxes/app",
+      "workdir": ".",
+      "env": {
+        "GOFLAGS": "-mod=mod",
+        "CGO_ENABLED": "0"
+      },
+      "command_timeout": "120s",
+      "idle_timeout": "5m",
+      "read_limit_bytes": 1048576
+    },
+    {
+      "name": "prod-readonly",
+      "address": "10.0.0.20",
+      "auth": {
+        "user": "ops",
+        "password": "${PROD_SSH_PASSWORD}",
+        "known_hosts_file": "keys/known_hosts"
+      },
+      "sandbox_root": "/srv/app",
+      "allow_shell": false,
+      "allow_destructive": false
+    },
+    {
+      "name": "lab",
+      "address": "192.168.56.10:2222",
+      "auth": {
+        "user": "root",
+        "password": "root",
+        "insecure_skip_host_key": true
+      },
+      "sandbox_root": "/root/lab"
+    }
+  ]
+}
