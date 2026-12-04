@@ -4,12 +4,14 @@ A Go [MCP](https://modelcontextprotocol.io) server that lets an AI coding tool
 (Claude Code, Cursor, Cline, etc.) read/write files and run commands on remote
 machines over SSH + SFTP, confined to a per-host **sandbox directory**.
 
+> **中文教程见 [TUTORIAL.md](TUTORIAL.md)。**
+
 - Works over **stdio** (default, for local AI tools) and **Streamable HTTP**
   (with bearer-token auth, for remote/shared use).
 - **Multiple hosts** from one JSON config, or a single host via CLI flags.
 - Every path is validated against the host's `sandbox_root`; obvious escapes are
-  rejected before dialing, and symlinked escapes are caught with a server-side
-  `realpath` check.
+  rejected before dialing, and symlinked escapes are caught by resolving each
+  link client-side, so the check works regardless of the server's realpath.
 - Auth by private key (with optional passphrase) and/or password, verified
   against `known_hosts` (with an explicit opt-out for throwaway sandboxes).
 
@@ -139,9 +141,11 @@ liveness probes.
 
 1. Relative paths join `sandbox_root`; absolute paths must already be inside it.
 2. The lexical check runs before any network connection is opened.
-3. Before use, the deepest existing ancestor is `realpath`-resolved on the
-   server and re-checked, so a symlink inside the sandbox cannot point outside.
-4. `delete_path` refuses the sandbox root itself.
+3. Every symlink on the path (final component included) is resolved client-side
+   via `Lstat`/`ReadLink`, so a link pointing outside the sandbox cannot be
+   laundered in — independent of the server's realpath behaviour.
+4. `stat_path`, `move_path` and `delete_path` act on the link itself rather than
+   following it; `delete_path` refuses the sandbox root.
 
 ## Notes
 
