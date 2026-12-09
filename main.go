@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -54,7 +55,7 @@ type options struct {
 func run() error {
 	var o options
 	fs := flag.NewFlagSet("mcp-ssh", flag.ContinueOnError)
-	fs.StringVar(&o.configPath, "config", "", "path to hosts config JSON (optional if host flags are used)")
+	fs.StringVar(&o.configPath, "config", "", "path to hosts config JSON (default: hosts.local.json or hosts.json next to the executable)")
 	fs.StringVar(&o.httpAddr, "http", "", "serve Streamable HTTP on this address (e.g. :8090); default is stdio")
 	fs.StringVar(&o.token, "token", "", "bearer token required by the HTTP transport")
 	fs.StringVar(&o.corsOrigin, "cors-origin", "*", "allowed CORS origin for the HTTP transport")
@@ -87,6 +88,10 @@ func run() error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 
+	if o.configPath == "" {
+		o.configPath = defaultConfigPath(logger)
+	}
+
 	hosts, err := loadHosts(o)
 	if err != nil {
 		return err
@@ -108,10 +113,44 @@ func run() error {
 	return serveHTTP(ctx, logger, mcpServer, hosts, o)
 }
 
+// defaultConfigPath looks for a config next to the executable. AI tools start
+// MCP servers with an arbitrary working directory, so relative lookups there
+// are unreliable; the binary's own directory is the one stable anchor.
+func defaultConfigPath(logger *slog.Logger) string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	for _, name := range []string{"hosts.local.json", "hosts.json"} {
+		p := filepath.Join(dir, name)
+		if _, err := os.Stat(p); err == nil {
+			logger.Info("using config next to executable", "path", p)
+			return p
+		}
+	}
+	return ""
+}
+
+// resolveConfigPath makes a relative -config path relative to the executable,
+// falling back to the process working directory only if that fails.
+func resolveConfigPath(p string) string {
+	if p == "" || filepath.IsAbs(p) {
+		return p
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), p)
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return p
+}
+
 func loadHosts(o options) ([]config.Host, error) {
 	var hosts []config.Host
 	if o.configPath != "" {
-		h, err := config.Load(o.configPath)
+		h, err := config.Load(resolveConfigPath(o.configPath))
 		if err != nil {
 			return nil, err
 		}
@@ -204,10 +243,19 @@ func serveHTTP(ctx context.Context, logger *slog.Logger, mcpServer *mcp.Server, 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", authMiddleware(o.token, o.corsOrigin, mcpHandler))
 	mux.Handle("/mcp/", authMiddleware(o.token, o.corsOrigin, mcpHandler))
-	mux.Handle("/", authMiddleware(o.token, o.corsOrigin, mcpHandler))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
+	})
+	// Everything else is 404. In particular, OAuth discovery probes such as
+	// /.well-known/oauth-protected-resource must NOT be answered with a 401:
+	// clients like Claude Code would then treat the plain-text body as an
+	// OAuth error response and fail with a JSON parse error instead of
+	// surfacing the real 401.
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not_found"}`))
 	})
 
 	srv := &http.Server{
@@ -253,8 +301,14 @@ func authMiddleware(token, corsOrigin string, next http.Handler) http.Handler {
 			const prefix = "Bearer "
 			if !strings.HasPrefix(h, prefix) ||
 				subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(h, prefix)), []byte(token)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="mcp-ssh"`)
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				// A bare `Bearer` challenge makes MCP clients attempt OAuth
+				// discovery. Returning an RFC 6750 error code tells them to
+				// surface the 401 (bad credentials) rather than parse the
+				// body as an OAuth authorization-server response.
+				w.Header().Set("WWW-Authenticate", `Bearer realm="mcp-ssh", error="invalid_token"`)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid_token","error_description":"missing or invalid bearer token"}`))
 				return
 			}
 		}

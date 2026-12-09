@@ -1,3 +1,11 @@
 /dist/
 *.exe
+*.exe~
 mcp-ssh
+keys/
+
+# Local-only: contains real credentials
+hosts.local.json
+
+# Machine-specific Claude Code MCP registration (absolute paths)
+.mcp.json
