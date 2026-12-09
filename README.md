@@ -20,13 +20,16 @@ machines over SSH + SFTP, confined to a per-host **sandbox directory**.
 | Tool | Read-only | Purpose |
 |------|-----------|---------|
 | `list_hosts` | yes | List hosts, sandbox roots, workdirs and capability flags |
-| `read_file` | yes | Read a text file (offset/limit, capped per host) |
+| `read_file` | yes | Read a text file (offset/limit, capped per host); auto-gzips large compressible files over the SSH channel |
 | `write_file` | no (additive) | Atomic write via temp file + rename |
 | `list_dir` | yes | Directory listing with type/size/mtime/symlink target |
 | `stat_path` | yes | Type, size, mode, mtime, symlink target |
 | `make_dir` | no (additive) | Create a directory and parents |
 | `move_path` | yes | Rename/move; refuses silent overwrite |
 | `search_code` | yes | `grep -rnH` (extended regex by default) |
+| `git_status` | yes | Branch, changed files and recent commits in the sandbox repo |
+| `git_diff` | yes | Uncommitted diff (optionally one path / staged) |
+| `export_diff` | yes | Write the diff to a local `.patch` file for review in a local editor |
 | `run_command` | yes | `sh -lc` in the workdir; returns exit code/stdout/stderr |
 | `delete_path` | yes | Delete a file/dir (`recursive=true`), never the root |
 

@@ -339,7 +339,12 @@ func dial(ctx context.Context, h config.Host) (*session, error) {
 	}
 	client := ssh.NewClient(c, chans, reqs)
 
-	sc, err := sftp.NewClient(client)
+	// Large transfers go through File.WriteAt/ReadAt, which only parallelise
+	// when concurrent writes are enabled and the buffer spans several packets.
+	sc, err := sftp.NewClient(client,
+		sftp.UseConcurrentWrites(true),
+		sftp.UseConcurrentReads(true),
+	)
 	if err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("start sftp on %s: %w", h.Address, err)

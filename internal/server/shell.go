@@ -33,6 +33,12 @@ const (
 // from the host's Env plus caller overrides, so secrets never have to be
 // interpolated into the command string by the caller.
 func runCommand(ctx context.Context, client *ssh.Client, dir string, env map[string]string, command string, timeout time.Duration) (*runResult, error) {
+	return runCommandCapped(ctx, client, dir, env, command, timeout, maxStreamBytes)
+}
+
+// runCommandCapped is runCommand with an explicit stdout cap, used when the
+// caller legitimately expects a large payload (e.g. compressed file reads).
+func runCommandCapped(ctx context.Context, client *ssh.Client, dir string, env map[string]string, command string, timeout time.Duration, stdoutLimit int) (*runResult, error) {
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
@@ -45,7 +51,7 @@ func runCommand(ctx context.Context, client *ssh.Client, dir string, env map[str
 	}
 	defer sess.Close()
 
-	stdout := newCapBuffer(maxStreamBytes)
+	stdout := newCapBuffer(stdoutLimit)
 	stderr := newCapBuffer(maxStreamBytes)
 	sess.Stdout = stdout
 	sess.Stderr = stderr

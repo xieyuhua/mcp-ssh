@@ -20,15 +20,31 @@ const Version = "0.1.0"
 type Server struct {
 	pool *sshx.Pool
 	log  *slog.Logger
+	// exportDir is a local directory where diff exports are written. Empty
+	// means exports are disabled.
+	exportDir string
 }
 
 // Build creates the MCP server and registers every tool. The same server may
 // be shared across HTTP sessions.
 func Build(hosts []config.Host, logger *slog.Logger) (*mcp.Server, *sshx.Pool) {
+	return BuildWithOptions(hosts, logger, Options{})
+}
+
+// Options configures optional behaviour of the tool layer.
+type Options struct {
+	// ExportDir is a local directory the export_diff tool writes patch files
+	// to. When empty, export_diff still renders the diff but does not write a
+	// file.
+	ExportDir string
+}
+
+// BuildWithOptions is Build with explicit options.
+func BuildWithOptions(hosts []config.Host, logger *slog.Logger, opts Options) (*mcp.Server, *sshx.Pool) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{pool: sshx.New(hosts), log: logger}
+	s := &Server{pool: sshx.New(hosts), log: logger, exportDir: opts.ExportDir}
 
 	mcpServer := mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-ssh",
@@ -103,6 +119,24 @@ func (s *Server) register(srv *mcp.Server) {
 		Description: "Recursively search file contents with grep (extended regex by default). Returns matching lines with path:line prefixes.",
 		Annotations: readOnly(),
 	}, s.searchCode)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "git_status",
+		Description: "Show the working tree state of the sandbox's git repo: branch, changed files (porcelain) and recent commits. Use after edits to see what changed.",
+		Annotations: readOnly(),
+	}, s.gitStatus)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "git_diff",
+		Description: "Show the diff of uncommitted changes (working tree vs HEAD) or a single file, limited to the sandbox repo. Use after edits to review the exact changes.",
+		Annotations: readOnly(),
+	}, s.gitDiff)
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "export_diff",
+		Description: "Write the sandbox repo's uncommitted diff to a local .patch file (when an export directory is configured) and return both the diff and the local path, so a human can review changes in a local editor.",
+		Annotations: readOnly(),
+	}, s.exportDiff)
 
 	if shellOK {
 		mcp.AddTool(srv, &mcp.Tool{

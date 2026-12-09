@@ -210,6 +210,7 @@ export PROD_SSH_PASSWORD='your-password'
 | `-token` | HTTP 模式的 Bearer 令牌 |
 | `-cors-origin` | HTTP 模式允许的跨域来源，默认 `*` |
 | `-insecure-http` | 允许无令牌绑定非回环地址（不推荐） |
+| `-export-dir` | `export_diff` 导出 patch 的本地目录（默认 exe 旁 `diff-exports/`） |
 | `-v` | 详细日志 |
 | `-host-name` | 命令行主机名，默认 `default` |
 | `-host-address` | 主机地址 |
@@ -280,6 +281,10 @@ claude mcp add mcp-ssh -- /绝对路径/mcp-ssh -config /绝对路径/hosts.json
 
 返回 `content` 及 `eof` / `truncated`，可配合 offset 分块读取大文件。
 
+**带宽优化**：`compressed` 参数控制传输方式，默认 `auto` —— 文件 ≥64KB 时先采样判断可压缩性，
+文本/代码走 `gzip|base64` 经 SSH 通道传输，二进制（不可压缩）仍走 SFTP。在低出网带宽的服务器上，
+文本读取可快数倍。可选 `"gzip"` 强制压缩、`"none"` 强制直连。返回里的 `transport` 字段告诉你用了哪种。
+
 ### 6.3 `write_file`（原子写）
 
 创建或整体替换文件。写入先落到临时文件 `<path>.mcp-ssh.tmp`，再 rename 覆盖，**中途崩溃不会损坏原文件**。
@@ -326,7 +331,30 @@ claude mcp add mcp-ssh -- /绝对路径/mcp-ssh -config /绝对路径/hosts.json
 
 返回的 `file` 路径是**相对沙箱根**的短路径。grep 无匹配不算错误。
 
-### 6.9 `run_command`（受 `allow_shell` 控制）
+### 6.9 `git_status` / `git_diff`（只读）
+
+查看沙箱 git 仓库的改动，适合每次修改后核对。
+
+**`git_status`**：返回 `is_repo`、当前分支、改动文件列表（`status` + `path`）、最近 10 条提交。
+**`git_diff`**：返回工作区相对 HEAD 的完整 diff；可用 `path` 限定单个文件，`staged: true` 看已暂存改动。
+
+**`export_diff`**：把同样的 diff 写到**本地** `.patch` 文件，返回 `local_path` 供你在本地编辑器打开。文件始终在远程，这里只导出 patch，不会把远程目录挂成本地盘。导出目录默认是可执行文件旁的 `diff-exports/`，可用 `-export-dir` 覆盖。
+
+若沙箱目录尚未初始化 git，三者都会返回 `is_repo: false` 和初始化提示，不会报错。
+
+启用步骤（一次性）：
+
+```bash
+cd /www/wwwroot/你的项目
+git init && git config user.email you@local && git config user.name you
+printf 'runtime/\n*.log\n' > .gitignore
+git add -A && git commit -m initial
+```
+
+之后 AI 每次改完代码，让它调用 `git_status` 看改了哪些文件、`git_diff` 看具体内容，必要时用
+`run_command` 执行 `git checkout -- 文件` 回滚。
+
+### 6.10 `run_command`（受 `allow_shell` 控制）
 
 在沙箱工作目录内执行 shell 命令（`sh -lc`）。
 
@@ -341,7 +369,7 @@ claude mcp add mcp-ssh -- /绝对路径/mcp-ssh -config /绝对路径/hosts.json
 - 超时会被 SIGKILL 杀掉，标记 `timed_out`。
 - **退出码非 0 会作为"工具错误"返回**，但完整的 stdout/stderr 仍保留，便于排查。
 
-### 6.10 `delete_path`（受 `allow_destructive` 控制）
+### 6.11 `delete_path`（受 `allow_destructive` 控制）
 
 删除文件或目录。
 

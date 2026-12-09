@@ -9,3 +9,6 @@ hosts.local.json
 
 # Machine-specific Claude Code MCP registration (absolute paths)
 .mcp.json
+
+# diff exports
+/diff-exports/

@@ -38,6 +38,7 @@ type options struct {
 	token        string
 	corsOrigin   string
 	insecureHTTP bool
+	exportDir    string
 	verbose      bool
 
 	hostName         string
@@ -60,6 +61,7 @@ func run() error {
 	fs.StringVar(&o.token, "token", "", "bearer token required by the HTTP transport")
 	fs.StringVar(&o.corsOrigin, "cors-origin", "*", "allowed CORS origin for the HTTP transport")
 	fs.BoolVar(&o.insecureHTTP, "insecure-http", false, "allow serving HTTP without a token on a non-loopback address")
+	fs.StringVar(&o.exportDir, "export-dir", "", "local directory for export_diff patch files (default: exports next to the executable)")
 	fs.BoolVar(&o.verbose, "v", false, "verbose logging")
 
 	fs.StringVar(&o.hostName, "host-name", "default", "name for the command-line host")
@@ -97,8 +99,12 @@ func run() error {
 		return err
 	}
 
-	mcpServer, pool := server.Build(hosts, logger)
+	if o.exportDir == "" {
+		o.exportDir = defaultExportDir()
+	}
+	mcpServer, pool := server.BuildWithOptions(hosts, logger, server.Options{ExportDir: o.exportDir})
 	defer pool.Shutdown()
+	logger.Info("diff export dir", "path", o.exportDir)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -145,6 +151,16 @@ func resolveConfigPath(p string) string {
 		}
 	}
 	return p
+}
+
+// defaultExportDir places exported patches in a predictable local folder next
+// to the executable, so the path is easy to open in an editor.
+func defaultExportDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), "diff-exports")
 }
 
 func loadHosts(o options) ([]config.Host, error) {
